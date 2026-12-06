@@ -1,0 +1,345 @@
+/**
+ * KB국민은행 입출금 문자/알림 → '2027 가계부' 자동 입력 웹훅
+ *
+ * 흐름: 안드로이드(MacroDroid) → 이 웹앱(GET/POST) → 파싱 → 분류
+ *   - 분류 확정  → 해당 월 시트 A~G열 다음 빈 행에 입력 (C열 수식은 건드리지 않음)
+ *   - 고정지출   → 월 시트 '고정지출 체크리스트'(O~R) 납부금액·상태 입력
+ *   - 제외 대상  → '문자수신' 로그에만 기록
+ *   - 확인 필요  → '문자수신' 로그에 '대기'로 기록 → 대분류 채우고 메뉴에서 반영
+ *
+ * 설치 방법은 docs/sms-연동-가이드.md 참고.
+ */
+
+var CONFIG = {
+  YEAR: 2027,               // 이 파일이 담당하는 연도. 다른 연도 거래는 로그에만 남김
+  LOG_SHEET: '문자수신',
+  MEMO_TAG: '자동(문자)',
+  MAX_SCAN_ROWS: 700,       // 월 시트 입력 가능 행(600건) + 여유
+};
+
+// ───────────────────────── 규칙 (household-ledger 스킬과 동일하게 유지) ─────────────────────────
+
+var EXCLUDE_RULES = [
+  { test: function (t) { return t.merchant === '김도훈'; }, reason: '본인 이체' },
+  { test: function (t) { return /NH농협카드|KB카드|삼성카드/.test(t.merchant + ' ' + t.methodWord); }, reason: '카드대금(개별 내역으로 집계)' },
+  { test: function (t) { return t.direction === 'in' && /평택사랑카드/.test(t.merchant); }, reason: '가족 간 이동' },
+  { test: function (t) { return /김선낭/.test(t.merchant); }, reason: '가족 간 이동' },
+  { test: function (t) { return t.amount === 0; }, reason: '0원' },
+];
+
+// 고정지출: 출금일 때만. item = 월 시트 O열 이름
+var FIXED_RULES = [
+  { re: /호반써밋/, item: '아파트 관리비' },
+  { re: /SK텔레콤|SKT/, item: '핸드폰' },
+  { re: /LGU\+|LG유플러스/, item: '핸드폰' },
+  { re: /DB손/, item: '김도훈 보험료(DB)' },
+  { re: /AIA/, item: '김도훈 보험료(AIA)' },
+];
+
+var INCOME_RULES = [
+  { re: /급여/, cat: '급여' },
+  { re: /복지카드대금/, cat: '수당' },
+  { re: /DB손보|DB손|이자|저축예금|KB체크할인|네이버페이 ?포인트/, cat: '기타수입' },
+];
+
+var EXPENSE_RULES = [
+  { re: /롯데슈퍼|트레이더스|지에스더프레시|GS더프레시|김프로축산|현대농산|100원딜/, cat: '식비(장보기)' },
+  { re: /양꼬치|노브랜드버거|우이락|미스진햄버거|미스리햄버거|버거킹|해장국|김네집|역북집|안주일체|홀딱반한닭|칼국수|배달의민족|식당|119안전센터식/, cat: '외식·배달' },
+  { re: /메가MGC|메가엠지씨|투썸|빙과|CU|씨유|KOCES|땅콩빵/, cat: '카페·간식' },
+  { re: /올리브영|크린토피아/, cat: '의류·미용' },
+  { re: /다이소|토이빌리지/, cat: '육아·생활용품' },
+  { re: /평송|LPG|택시|도로공사|서해안고속도로|경기고속도로|모비스몰|GSPay|GS페이/, cat: '교통·차량' },
+  { re: /클래스어뮤즈먼트|스타필드|월드킹|엔터핏|T ?우주/, cat: '문화·여가' },
+  { re: /약국|의원|소아청소년과/, cat: '의료·건강' },
+  { re: /기프트카드|교환권/, cat: '경조사·선물' },
+  { re: /e-제너두|입출통지|승인안내|UMS수수료|올댓쇼핑/, cat: '기타지출' },
+];
+
+// ───────────────────────── 파싱 ─────────────────────────
+
+/**
+ * KB 문자/앱알림 본문을 거래 객체로 변환. 실패 시 null.
+ * 형식이 조금씩 달라도 동작하도록 '토큰 제거' 방식으로 사용처를 남긴다.
+ */
+function parseKbMessage(text, receivedAt) {
+  if (!text) return null;
+  var raw = String(text);
+  var s = raw.replace(/\r/g, '').replace(/\[Web발신\]/g, ' ');
+
+  var dt = s.match(/(\d{1,2})\/(\d{1,2})\s*(\d{1,2}):(\d{2})/);
+  if (!dt) return null;
+  var month = +dt[1], day = +dt[2], hour = +dt[3], minute = +dt[4];
+  var now = receivedAt ? new Date(receivedAt) : new Date();
+  var year = now.getFullYear();
+  if (month === 12 && now.getMonth() === 0) year -= 1; // 1월 초에 받은 12월 거래
+
+  var isCancel = /취소/.test(s);
+  var direction = null;
+  var methodWord = '';
+  var mw = s.match(/(\S*?)(입금|출금)/);
+  if (mw) { direction = mw[2] === '입금' ? 'in' : 'out'; methodWord = mw[0]; }
+  else if (/승인|결제|사용/.test(s)) { direction = 'out'; methodWord = '체크카드승인'; }
+  if (!direction) return null;
+
+  // 숫자 섞인 잡음 제거
+  var body = s
+    .replace(dt[0], ' ')
+    .replace(/잔액\s*[\d,]+\s*원?/g, ' ')
+    .replace(/누적\s*[\d,]+\s*원?/g, ' ')
+    .replace(/\d+\*+\d+/g, ' ')            // 계좌번호 123456**789
+    .replace(/\[[^\]]*\]/g, ' ');          // [KB] 등
+
+  var am = body.match(/(?:입금|출금|승인|결제|취소)\s*([\d,]+)\s*원?/) ||
+           body.match(/(?:^|\s)(\d{1,3}(?:,\d{3})+|\d+)\s*원/) ||
+           body.match(/(?:^|\n)\s*(\d{1,3}(?:,\d{3})+|\d+)\s*(?:\n|$)/);
+  if (!am) return null;
+  var amount = +am[1].replace(/,/g, '');
+
+  var merchant = body
+    .replace(am[0], ' ')
+    .replace(/(^|\s)(?:KB국민(?:은행|체크|카드)?|국민은행|KB스타뱅킹|KB)(?=\s|$)/g, ' ')
+    .replace(/\S*(입금|출금)/g, ' ')
+    .replace(/체크카드|승인|일시불|결제|취소|사용/g, ' ')
+    .replace(/[가-힣]\*[가-힣]+님?/g, ' ')  // 김*훈 같은 마스킹 이름
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    raw: raw,
+    year: year, month: month, day: day, hour: hour, minute: minute,
+    direction: direction,
+    amount: amount,
+    isCancel: isCancel,
+    methodWord: methodWord,
+    merchant: merchant,
+  };
+}
+
+// ───────────────────────── 분류 ─────────────────────────
+
+function paymentMethod(t) {
+  if (t.direction === 'in') return '계좌이체';
+  if (/카카오페이|카카오|배달의민족/.test(t.merchant)) return '간편결제';
+  if (/체크카드|현금IC|승인/.test(t.methodWord)) return '체크카드';
+  return '계좌이체'; // 스마트출금·지로·CMS·FBS 등 통장 출금
+}
+
+/**
+ * 결과 kind: 'entry' | 'fixed' | 'exclude' | 'review'
+ */
+function classify(t) {
+  for (var i = 0; i < EXCLUDE_RULES.length; i++) {
+    if (EXCLUDE_RULES[i].test(t)) return { kind: 'exclude', reason: EXCLUDE_RULES[i].reason };
+  }
+  if (t.direction === 'out') {
+    for (var f = 0; f < FIXED_RULES.length; f++) {
+      if (FIXED_RULES[f].re.test(t.merchant)) return { kind: 'fixed', item: FIXED_RULES[f].item };
+    }
+  }
+  var rules = t.direction === 'in' && !t.isCancel ? INCOME_RULES : EXPENSE_RULES;
+  for (var r = 0; r < rules.length; r++) {
+    if (rules[r].re.test(t.merchant)) return { kind: 'entry', category: rules[r].cat };
+  }
+  if (/^[가-힣]{2,4}$/.test(t.merchant)) return { kind: 'review', reason: '개인 송금/입금 추정 (보통 제외)' };
+  if (/쿠팡|네이버페이/.test(t.merchant)) return { kind: 'review', reason: '상품명 보고 판단' };
+  return { kind: 'review', reason: '규칙에 없는 사용처' };
+}
+
+/** 월 시트에 넣을 금액: 지출은 양수, 환불(취소)은 음수. 수입은 양수. */
+function signedAmount(t) {
+  return t.isCancel ? -t.amount : t.amount;
+}
+
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+function txKey(t) {
+  return [t.year, pad2(t.month), pad2(t.day), pad2(t.hour) + pad2(t.minute), t.direction, t.amount, t.merchant].join('|');
+}
+
+// ───────────────────────── 웹훅 진입점 ─────────────────────────
+
+function doGet(e) { return handle_(e); }
+function doPost(e) { return handle_(e); }
+
+function handle_(e) {
+  var p = (e && e.parameter) || {};
+  if (e && e.postData && e.postData.type === 'application/json') {
+    try { var j = JSON.parse(e.postData.contents); for (var k in j) p[k] = j[k]; } catch (err) {}
+  }
+  var token = PropertiesService.getScriptProperties().getProperty('TOKEN');
+  if (!token || p.token !== token) return json_({ ok: false, error: 'unauthorized' });
+
+  var text = p.text || '';
+  if (p.title) text = p.title + '\n' + text;
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    return json_(ingest_(text, new Date()));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function ingest_(text, receivedAt) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var log = getLogSheet_(ss);
+  var t = parseKbMessage(text, receivedAt);
+
+  if (!t) {
+    appendLog_(log, receivedAt, null, '파싱실패', '', text);
+    return { ok: true, status: '파싱실패' };
+  }
+  var key = txKey(t);
+  if (isDuplicate_(log, key)) return { ok: true, status: '중복' };
+
+  if (t.year !== CONFIG.YEAR) {
+    appendLog_(log, receivedAt, t, '연도불일치', CONFIG.YEAR + '년 거래만 입력', text, key);
+    return { ok: true, status: '연도불일치' };
+  }
+
+  var c = classify(t);
+  if (c.kind === 'exclude') {
+    appendLog_(log, receivedAt, t, '제외', c.reason, text, key);
+  } else if (c.kind === 'fixed') {
+    addFixedPayment_(ss, t, c.item);
+    appendLog_(log, receivedAt, t, '고정지출', c.item, text, key);
+  } else if (c.kind === 'entry') {
+    writeEntry_(ss, t, c.category);
+    appendLog_(log, receivedAt, t, '입력', c.category, text, key);
+  } else {
+    appendLog_(log, receivedAt, t, '대기', c.reason, text, key);
+  }
+  return { ok: true, status: c.kind, merchant: t.merchant, amount: t.amount };
+}
+
+// ───────────────────────── 시트 쓰기 ─────────────────────────
+
+function monthSheet_(ss, month) {
+  var sh = ss.getSheetByName(month + '월');
+  if (!sh) throw new Error(month + '월 시트를 찾을 수 없습니다');
+  return sh;
+}
+
+/** A1:A6에서 '날짜' 헤더 행을 찾아 데이터 시작 행 반환 */
+function dataStartRow_(sh) {
+  var a = sh.getRange(1, 1, 6, 1).getValues();
+  for (var i = 0; i < a.length; i++) if (String(a[i][0]).trim() === '날짜') return i + 2;
+  return 5;
+}
+
+/** A·B·D·F가 모두 빈 첫 행 (C는 수식, H 이후는 요약표라 appendRow 사용 불가) */
+function nextEmptyRow_(sh) {
+  var start = dataStartRow_(sh);
+  var n = CONFIG.MAX_SCAN_ROWS;
+  var v = sh.getRange(start, 1, n, 6).getValues();
+  for (var i = 0; i < v.length; i++) {
+    if (v[i][0] === '' && v[i][1] === '' && v[i][3] === '' && v[i][5] === '') return start + i;
+  }
+  throw new Error('월 시트에 빈 행이 없습니다');
+}
+
+function writeEntry_(ss, t, category) {
+  var sh = monthSheet_(ss, t.month);
+  var row = nextEmptyRow_(sh);
+  var date = pad2(t.month) + pad2(t.day);
+  sh.getRange(row, 1, 1, 2).setValues([[date, category]]);
+  sh.getRange(row, 1).setNumberFormat('@').setValue(date); // 0105 앞자리 0 유지
+  sh.getRange(row, 4, 1, 4).setValues([[t.merchant, paymentMethod(t), signedAmount(t), CONFIG.MEMO_TAG]]);
+}
+
+function addFixedPayment_(ss, t, item) {
+  var sh = monthSheet_(ss, t.month);
+  var v = sh.getRange(1, 15, 40, 1).getValues(); // O열
+  for (var i = 0; i < v.length; i++) {
+    if (String(v[i][0]).trim() === item) {
+      var cell = sh.getRange(i + 1, 16); // P 납부금액 (핸드폰 SKT+LGU+ 합산)
+      var prev = Number(cell.getValue()) || 0;
+      cell.setValue(prev + t.amount);
+      sh.getRange(i + 1, 18).setValue('납부'); // R 상태
+      return;
+    }
+  }
+  throw new Error('고정지출 체크리스트에 "' + item + '" 항목이 없습니다');
+}
+
+// ───────────────────────── 로그 시트 ─────────────────────────
+
+var LOG_HEADER = ['수신시각', '거래일', '시각', '구분', '사용처', '금액', '처리', '사유/대분류', '대분류(직접입력)', '원문', '키'];
+
+function getLogSheet_(ss) {
+  var sh = ss.getSheetByName(CONFIG.LOG_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(CONFIG.LOG_SHEET);
+    sh.getRange(1, 1, 1, LOG_HEADER.length).setValues([LOG_HEADER]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function appendLog_(sh, receivedAt, t, status, note, text, key) {
+  sh.appendRow([
+    receivedAt,
+    t ? t.year + '-' + pad2(t.month) + '-' + pad2(t.day) : '',
+    t ? pad2(t.hour) + ':' + pad2(t.minute) : '',
+    t ? (t.isCancel ? '취소' : (t.direction === 'in' ? '입금' : '출금')) : '',
+    t ? t.merchant : '',
+    t ? t.amount : '',
+    status, note, '', text, key || '',
+  ]);
+}
+
+function isDuplicate_(sh, key) {
+  var last = sh.getLastRow();
+  if (last < 2) return false;
+  var from = Math.max(2, last - 300);
+  var keys = sh.getRange(from, 11, last - from + 1, 1).getValues();
+  for (var i = 0; i < keys.length; i++) if (keys[i][0] === key) return true;
+  return false;
+}
+
+// ───────────────────────── 메뉴: '대기' 건 반영 ─────────────────────────
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('문자 연동')
+    .addItem('대기 건 반영 (I열 대분류 입력한 것만)', 'applyPending')
+    .addItem('연결 테스트 토큰 보기', 'showToken')
+    .addToUi();
+}
+
+function applyPending() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var log = getLogSheet_(ss);
+  var last = log.getLastRow();
+  if (last < 2) return;
+  var rows = log.getRange(2, 1, last - 1, LOG_HEADER.length).getValues();
+  var done = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (r[6] !== '대기' || !r[8]) continue;
+    var cat = String(r[8]).trim();
+    if (cat === '제외') { log.getRange(i + 2, 7).setValue('제외(수동)'); continue; }
+    var t = parseKbMessage(r[9], r[0]);
+    if (!t) continue;
+    writeEntry_(ss, t, cat);
+    log.getRange(i + 2, 7).setValue('입력(수동)');
+    done++;
+  }
+  SpreadsheetApp.getActive().toast(done + '건 반영했습니다');
+}
+
+function showToken() {
+  var props = PropertiesService.getScriptProperties();
+  var token = props.getProperty('TOKEN');
+  if (!token) { token = Utilities.getUuid(); props.setProperty('TOKEN', token); }
+  SpreadsheetApp.getUi().alert('MacroDroid에 넣을 토큰:\n\n' + token);
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Node 테스트용 (Apps Script에서는 무시됨)
+if (typeof module !== 'undefined') {
+  module.exports = { parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
+}

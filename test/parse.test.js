@@ -1,0 +1,40 @@
+// 실행: node test/parse.test.js
+// 주의: 아래 문자 예시는 가상 형식. 실제 KB 문자로 케이스를 추가할 것.
+const assert = require('assert');
+const { parseKbMessage, classify, paymentMethod, signedAmount } = require('../apps-script/Code.gs');
+const at = new Date('2027-03-10T15:00:00+09:00');
+const cases = [
+  { name: '여러 줄 체크카드 출금', text: '[Web발신]\n[KB]03/10 14:32\n123456**789\n버거킹평택점\n체크카드출금\n12,900\n잔액1,234,567',
+    expect: { month: 3, day: 10, amount: 12900, direction: 'out', merchant: '버거킹평택점' }, kind: 'entry', cat: '외식·배달', method: '체크카드' },
+  { name: '한 줄 출금', text: 'KB국민 03/10 09:05 출금 35,000원 다이소 잔액 500,000',
+    expect: { amount: 35000, merchant: '다이소' }, kind: 'entry', cat: '육아·생활용품', method: '계좌이체' },
+  { name: '급여 입금', text: '[KB]03/25 10:00\n123456**789\n급여\n입금\n3,500,000\n잔액4,000,000',
+    expect: { amount: 3500000, direction: 'in' }, kind: 'entry', cat: '급여', method: '계좌이체' },
+  { name: '본인 이체 제외', text: '[KB]03/10 07:00\n123456**789\n김도훈\n입금\n14,039\n잔액1,000',
+    kind: 'exclude' },
+  { name: '카드대금 제외', text: '[KB]03/15 06:00\n123456**789\nNH농협카드\nFBS출금\n820,000\n잔액1,000', kind: 'exclude' },
+  { name: '관리비 고정지출', text: '[KB]03/16 06:00\n123456**789\n호반써밋\nCMS출금\n250,000\n잔액1,000', kind: 'fixed', item: '아파트 관리비' },
+  { name: '모르는 사용처', text: '[KB]03/10 12:00\n123456**789\n새로운가게\n체크카드출금\n9,000\n잔액1,000', kind: 'review' },
+  { name: '개인 송금 추정', text: '[KB]03/10 12:00\n123456**789\n홍길동\n입금\n50,000\n잔액1,000', kind: 'review' },
+  { name: '취소는 음수', text: '[KB]03/10 12:00\n123456**789\n다이소\n체크카드출금취소\n3,000\n잔액1,000', kind: 'entry', cat: '육아·생활용품', signed: -3000 },
+  { name: 'KB체크할인 수입', text: '[KB]03/10 12:00\n123456**789\nKB체크할인\n입금\n1,000\n잔액1,000', kind: 'entry', cat: '기타수입' },
+  { name: '광고 문자 무시', text: '[KB국민은행] 이번 달 혜택을 확인하세요', parseFail: true },
+];
+let pass = 0;
+for (const c of cases) {
+  try {
+    const t = parseKbMessage(c.text, at);
+    if (c.parseFail) { assert.strictEqual(t, null); pass++; continue; }
+    assert.ok(t, 'parse null');
+    for (const [k, v] of Object.entries(c.expect || {})) assert.strictEqual(t[k], v, k);
+    const r = classify(t);
+    assert.strictEqual(r.kind, c.kind, 'kind ' + JSON.stringify(r) + ' merchant=' + t.merchant);
+    if (c.cat) assert.strictEqual(r.category, c.cat);
+    if (c.item) assert.strictEqual(r.item, c.item);
+    if (c.method) assert.strictEqual(paymentMethod(t), c.method);
+    if (c.signed) assert.strictEqual(signedAmount(t), c.signed);
+    pass++;
+  } catch (e) { console.log('FAIL', c.name, '-', e.message); }
+}
+console.log(`${pass}/${cases.length} passed`);
+process.exit(pass === cases.length ? 0 : 1);
