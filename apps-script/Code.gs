@@ -335,6 +335,12 @@ function showToken() {
   SpreadsheetApp.getUi().alert('MacroDroid에 넣을 토큰:\n\n' + token);
 }
 
+/** 편집기에서 실행: 2027년 3월 가짜 거래 1건을 3월 시트에 입력 (확인 후 그 행은 지우기) */
+function testWrite() {
+  var r = ingest_('[KB]03/10 14:32\n123456**789\n다이소\n체크카드출금\n3,000\n잔액1,000', new Date(2027, 2, 10, 15, 0));
+  Logger.log(JSON.stringify(r));
+}
+
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
