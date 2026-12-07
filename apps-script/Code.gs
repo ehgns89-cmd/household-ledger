@@ -175,19 +175,21 @@ function handle_(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    return json_(ingest_(text, new Date()));
+    var who = String(p.who || '').trim().slice(0, 10); // 보낸 폰 구분 (예: 배우자). 없으면 빈칸
+    return json_(ingest_(text, new Date(), who));
   } finally {
     lock.releaseLock();
   }
 }
 
-function ingest_(text, receivedAt) {
+function ingest_(text, receivedAt, who) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var log = getLogSheet_(ss);
   var t = parseKbMessage(text, receivedAt);
+  if (t) t.who = who || '';
 
   if (!t) {
-    appendLog_(log, receivedAt, null, '파싱실패', '', text);
+    appendLog_(log, receivedAt, { who: who || '' }, '파싱실패', '', text);
     return { ok: true, status: '파싱실패' };
   }
   var key = txKey(t);
@@ -244,7 +246,12 @@ function writeEntry_(ss, t, category) {
   var row = nextEmptyRow_(sh);
   var date = t.month * 100 + t.day; // 숫자 310 → 시트 서식이 '3월 10일'로 표시 (A열 검증: 숫자 301~331)
   sh.getRange(row, 1, 1, 2).setValues([[date, category]]);
-  sh.getRange(row, 4, 1, 4).setValues([[t.merchant, paymentMethod(t), signedAmount(t), CONFIG.MEMO_TAG]]);
+  sh.getRange(row, 4, 1, 4).setValues([[t.merchant, paymentMethod(t), signedAmount(t), memoTag_(t)]]);
+}
+
+/** 메모: 자동(문자) / 자동(문자·배우자) */
+function memoTag_(t) {
+  return t.who ? '자동(문자·' + t.who + ')' : CONFIG.MEMO_TAG;
 }
 
 function addFixedPayment_(ss, t, item) {
@@ -264,10 +271,13 @@ function addFixedPayment_(ss, t, item) {
 
 // ───────────────────────── 로그 시트 ─────────────────────────
 
-var LOG_HEADER = ['수신시각', '거래일', '시각', '구분', '사용처', '금액', '처리', '사유/대분류', '대분류(직접입력)', '원문', '키'];
+var LOG_HEADER = ['수신시각', '거래일', '시각', '구분', '사용처', '금액', '처리', '사유/대분류', '대분류(직접입력)', '원문', '키', '보낸폰'];
 
 function getLogSheet_(ss) {
   var sh = ss.getSheetByName(CONFIG.LOG_SHEET);
+  if (sh && sh.getRange(1, LOG_HEADER.length).getValue() === '') {
+    sh.getRange(1, 1, 1, LOG_HEADER.length).setValues([LOG_HEADER]).setFontWeight('bold'); // 예전 시트에 열 추가
+  }
   if (!sh) {
     sh = ss.insertSheet(CONFIG.LOG_SHEET);
     sh.getRange(1, 1, 1, LOG_HEADER.length).setValues([LOG_HEADER]).setFontWeight('bold');
@@ -277,14 +287,15 @@ function getLogSheet_(ss) {
 }
 
 function appendLog_(sh, receivedAt, t, status, note, text, key) {
+  var ok = t && t.month; // 파싱 실패면 t에 who만 있음
   sh.appendRow([
     receivedAt,
-    t ? t.year + '-' + pad2(t.month) + '-' + pad2(t.day) : '',
-    t ? pad2(t.hour) + ':' + pad2(t.minute) : '',
-    t ? (t.isCancel ? '취소' : (t.direction === 'in' ? '입금' : '출금')) : '',
-    t ? t.merchant : '',
-    t ? t.amount : '',
-    status, note, '', text, key || '',
+    ok ? t.year + '-' + pad2(t.month) + '-' + pad2(t.day) : '',
+    ok ? pad2(t.hour) + ':' + pad2(t.minute) : '',
+    ok ? (t.isCancel ? '취소' : (t.direction === 'in' ? '입금' : '출금')) : '',
+    ok ? t.merchant : '',
+    ok ? t.amount : '',
+    status, note, '', text, key || '', (t && t.who) || '',
   ]);
 }
 
@@ -320,6 +331,7 @@ function applyPending() {
     if (cat === '제외') { log.getRange(i + 2, 7).setValue('제외(수동)'); continue; }
     var t = parseKbMessage(r[9], r[0]);
     if (!t) continue;
+    t.who = r[11] || '';
     writeEntry_(ss, t, cat);
     log.getRange(i + 2, 7).setValue('입력(수동)');
     done++;
