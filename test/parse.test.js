@@ -1,5 +1,5 @@
 // 실행: node test/parse.test.js
-// 주의: 아래 문자 예시는 가상 형식. 실제 KB 문자로 케이스를 추가할 것.
+// 여러 줄 형식은 실제 KB 문자와 일치 확인함. 한 줄 형식 등은 가상 예시.
 const assert = require('assert');
 const { parseKbMessage, classify, paymentMethod, signedAmount } = require('../apps-script/Code.gs');
 const at = new Date('2027-03-10T15:00:00+09:00');
@@ -18,6 +18,8 @@ const cases = [
   { name: '개인 송금 추정', text: '[KB]03/10 12:00\n123456**789\n홍길동\n입금\n50,000\n잔액1,000', kind: 'review' },
   { name: '취소는 음수', text: '[KB]03/10 12:00\n123456**789\n다이소\n체크카드출금취소\n3,000\n잔액1,000', kind: 'entry', cat: '육아·생활용품', signed: -3000 },
   { name: 'KB체크할인 수입', text: '[KB]03/10 12:00\n123456**789\nKB체크할인\n입금\n1,000\n잔액1,000', kind: 'entry', cat: '기타수입' },
+  { name: '실제 KB 형식(2026-12 수신 샘플, 계좌·잔액 변경)', text: '[Web발신]\n[KB]12/07 11:34\n123456**789\n김도훈\n출금\n20,000\n잔액100,000',
+    expect: { month: 12, day: 7, hour: 11, minute: 34, amount: 20000, direction: 'out', merchant: '김도훈' }, kind: 'exclude' },
   { name: '광고 문자 무시', text: '[KB국민은행] 이번 달 혜택을 확인하세요', parseFail: true },
 ];
 let pass = 0;
