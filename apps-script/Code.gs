@@ -242,9 +242,8 @@ function nextEmptyRow_(sh) {
 function writeEntry_(ss, t, category) {
   var sh = monthSheet_(ss, t.month);
   var row = nextEmptyRow_(sh);
-  var date = pad2(t.month) + pad2(t.day);
+  var date = t.month * 100 + t.day; // 숫자 310 → 시트 서식이 '3월 10일'로 표시 (A열 검증: 숫자 301~331)
   sh.getRange(row, 1, 1, 2).setValues([[date, category]]);
-  sh.getRange(row, 1).setNumberFormat('@').setValue(date); // 0105 앞자리 0 유지
   sh.getRange(row, 4, 1, 4).setValues([[t.merchant, paymentMethod(t), signedAmount(t), CONFIG.MEMO_TAG]]);
 }
 
