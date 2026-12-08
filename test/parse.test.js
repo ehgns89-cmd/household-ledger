@@ -7,7 +7,7 @@ const cases = [
   { name: '여러 줄 체크카드 출금', text: '[Web발신]\n[KB]03/10 14:32\n123456**789\n버거킹평택점\n체크카드출금\n12,900\n잔액1,234,567',
     expect: { month: 3, day: 10, amount: 12900, direction: 'out', merchant: '버거킹평택점' }, kind: 'entry', cat: '외식·배달', method: '체크카드' },
   { name: '한 줄 출금', text: 'KB국민 03/10 09:05 출금 35,000원 다이소 잔액 500,000',
-    expect: { amount: 35000, merchant: '다이소' }, kind: 'entry', cat: '육아·생활용품', method: '계좌이체' },
+    expect: { amount: 35000, merchant: '다이소' }, kind: 'entry', cat: '육아·생활용품', method: '체크카드' },
   { name: '급여 입금', text: '[KB]03/25 10:00\n123456**789\n급여\n입금\n3,500,000\n잔액4,000,000',
     expect: { amount: 3500000, direction: 'in' }, kind: 'entry', cat: '급여', method: '계좌이체' },
   { name: '본인 이체 제외', text: '[KB]03/10 07:00\n123456**789\n김도훈\n입금\n14,039\n잔액1,000',
@@ -20,6 +20,9 @@ const cases = [
   { name: 'KB체크할인 수입', text: '[KB]03/10 12:00\n123456**789\nKB체크할인\n입금\n1,000\n잔액1,000', kind: 'entry', cat: '기타수입' },
   { name: '실제 KB 형식(2026-12 수신 샘플, 계좌·잔액 변경)', text: '[Web발신]\n[KB]12/07 11:34\n123456**789\n김도훈\n출금\n20,000\n잔액100,000',
     expect: { month: 12, day: 7, hour: 11, minute: 34, amount: 20000, direction: 'out', merchant: '김도훈' }, kind: 'exclude' },
+  { name: '실제 체크카드 결제(2026-12-08 샘플, 계좌·잔액 변경)', text: '[Web발신]\n[KB]12/08 12:16\n123456**789\n불닭발땡초동대문엽\n출금\n23,500\n잔액100,000',
+    expect: { month: 12, day: 8, amount: 23500, direction: 'out', merchant: '불닭발땡초동대문엽' }, kind: 'entry', cat: '외식·배달', method: '체크카드' },
+  { name: '사람에게 송금은 계좌이체', text: '[KB]03/10 12:00\n123456**789\n홍길동\n출금\n50,000\n잔액1,000', kind: 'review', method: '계좌이체' },
   { name: '광고 문자 무시', text: '[KB국민은행] 이번 달 혜택을 확인하세요', parseFail: true },
 ];
 let pass = 0;

@@ -44,7 +44,7 @@ var INCOME_RULES = [
 
 var EXPENSE_RULES = [
   { re: /롯데슈퍼|트레이더스|지에스더프레시|GS더프레시|김프로축산|현대농산|100원딜/, cat: '식비(장보기)' },
-  { re: /양꼬치|노브랜드버거|우이락|미스진햄버거|미스리햄버거|버거킹|해장국|김네집|역북집|안주일체|홀딱반한닭|칼국수|배달의민족|식당|119안전센터식/, cat: '외식·배달' },
+  { re: /양꼬치|노브랜드버거|우이락|미스진햄버거|미스리햄버거|버거킹|해장국|김네집|역북집|안주일체|홀딱반한닭|칼국수|불닭발|엽기|떡볶이|배달의민족|식당|119안전센터식/, cat: '외식·배달' },
   { re: /메가MGC|메가엠지씨|투썸|빙과|CU|씨유|KOCES|땅콩빵/, cat: '카페·간식' },
   { re: /올리브영|크린토피아/, cat: '의류·미용' },
   { re: /다이소|토이빌리지/, cat: '육아·생활용품' },
@@ -121,7 +121,14 @@ function paymentMethod(t) {
   if (t.direction === 'in') return '계좌이체';
   if (/카카오페이|카카오|배달의민족/.test(t.merchant)) return '간편결제';
   if (/체크카드|현금IC|승인/.test(t.methodWord)) return '체크카드';
+  // 실제 KB 체크카드 결제 문자는 '출금'만 찍힘 (2026-12-08 확인). 사람 이름이 아니면 카드 결제로 본다.
+  if (t.methodWord === '출금' && (matchesExpense_(t.merchant) || !/^[가-힣]{2,3}$/.test(t.merchant))) return '체크카드';
   return '계좌이체'; // 스마트출금·지로·CMS·FBS 등 통장 출금
+}
+
+function matchesExpense_(m) {
+  for (var i = 0; i < EXPENSE_RULES.length; i++) if (EXPENSE_RULES[i].re.test(m)) return true;
+  return false;
 }
 
 /**
@@ -188,6 +195,7 @@ function ingest_(text, receivedAt, who) {
   var t = parseKbMessage(text, receivedAt);
   if (t) t.who = who || '';
 
+  if (!t && /\(광고\)/.test(text)) return { ok: true, status: '광고무시' }; // 광고 문자는 기록 안 함
   if (!t) {
     appendLog_(log, receivedAt, { who: who || '' }, '파싱실패', '', text);
     return { ok: true, status: '파싱실패' };
