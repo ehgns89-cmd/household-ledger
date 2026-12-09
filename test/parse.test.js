@@ -24,6 +24,8 @@ const cases = [
     expect: { month: 12, day: 8, amount: 23500, direction: 'out', merchant: '불닭발땡초동대문엽' }, kind: 'entry', cat: '외식·배달', method: '체크카드' },
   { name: '실제 롯데슈퍼(2026-12-08)', text: '[Web발신]\n[KB]12/08 16:54\n123456**789\n롯데슈퍼평택고덕점\n출금\n45,860\n잔액100,000', kind: 'entry', cat: '식비(장보기)', method: '체크카드' },
   { name: '실제 버거집(2026-12-08)', text: '[Web발신]\n[KB]12/08 16:57\n123456**789\n지티에스버거고덕신\n출금\n7,500\n잔액100,000', kind: 'entry', cat: '외식·배달', method: '체크카드' },
+  { name: '실제 엔터핏(2026-12-09)', text: '[Web발신]\n[KB]12/09 11:03\n123456**789\n엔터핏명일점\n출금\n11,000\n잔액100,000', kind: 'entry', cat: '문화·여가', method: '체크카드' },
+  { name: '실제 가스충전소(2026-12-09)', text: '[Web발신]\n[KB]12/09 12:36\n123456**789\n은실충전소\n출금\n60,868\n잔액100,000', kind: 'entry', cat: '교통·차량', method: '체크카드' },
   { name: '사람에게 송금은 계좌이체', text: '[KB]03/10 12:00\n123456**789\n홍길동\n출금\n50,000\n잔액1,000', kind: 'review', method: '계좌이체' },
   { name: '광고 문자 무시', text: '[KB국민은행] 이번 달 혜택을 확인하세요', parseFail: true },
 ];
