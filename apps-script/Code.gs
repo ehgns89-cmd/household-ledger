@@ -98,6 +98,8 @@ function parseKbMessage(text, receivedAt) {
   var merchant = body
     .replace(am[0], ' ')
     .replace(/(^|\s)(?:KB국민(?:은행|체크|카드)?|국민은행|KB스타뱅킹|KB)(?=\s|$)/g, ' ')
+    .replace(/KB국민(?:체크|카드)\(?\d*\)?/g, ' ')  // 카드 승인 문자: KB국민체크7019
+    .replace(/고객명|승인시각|이용시각|거래시각/g, ' ')
     .replace(/\S*(입금|출금)/g, ' ')
     .replace(/체크카드|승인|일시불|결제|취소|사용/g, ' ')
     .replace(/[가-힣]\*[가-힣]+님?/g, ' ')  // 김*훈 같은 마스킹 이름
@@ -201,7 +203,12 @@ function ingest_(text, receivedAt, who) {
     return { ok: true, status: '파싱실패' };
   }
   var key = txKey(t);
-  if (isDuplicate_(log, key)) return { ok: true, status: '중복' };
+  var dup = isDuplicate_(log, key);
+  if (dup === 'exact') return { ok: true, status: '중복' };
+  if (dup === 'similar') {
+    appendLog_(log, receivedAt, t, '중복의심', '같은 결제 문자가 이미 들어옴 (다르면 I열에 대분류 입력)', text, key);
+    return { ok: true, status: '중복의심' };
+  }
 
   if (t.year !== CONFIG.YEAR) {
     appendLog_(log, receivedAt, t, '연도불일치', CONFIG.YEAR + '년 거래만 입력', text, key);
@@ -307,13 +314,30 @@ function appendLog_(sh, receivedAt, t, status, note, text, key) {
   ]);
 }
 
+/** 'exact' = 같은 문자 재수신, 'similar' = 형식만 다른 같은 결제(카드승인+통장출금 등), '' = 새 거래 */
 function isDuplicate_(sh, key) {
   var last = sh.getLastRow();
-  if (last < 2) return false;
+  if (last < 2) return '';
   var from = Math.max(2, last - 300);
   var keys = sh.getRange(from, 11, last - from + 1, 1).getValues();
-  for (var i = 0; i < keys.length; i++) if (keys[i][0] === key) return true;
-  return false;
+  var hit = '';
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i][0] === key) return 'exact';
+    if (sameTx_(keys[i][0], key)) hit = 'similar';
+  }
+  return hit;
+}
+
+/** 같은 날·같은 금액·같은 방향, 3분 이내, 사용처 앞 4글자 일치 → 같은 결제로 본다 */
+function sameTx_(a, b) {
+  a = String(a || '').split('|'); b = String(b || '').split('|');
+  if (a.length < 7 || b.length < 7) return false;
+  if (a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2] || a[4] !== b[4] || a[5] !== b[5]) return false;
+  var mins = function (x) { return +x.slice(0, 2) * 60 + +x.slice(2, 4); };
+  if (Math.abs(mins(a[3]) - mins(b[3])) > 3) return false;
+  var head = function (m) { return m.replace(/\(주\)|주식회사|[\s*()]/g, '').slice(0, 4); };
+  var ha = head(a.slice(6).join('|')), hb = head(b.slice(6).join('|'));
+  return ha.length >= 2 && ha === hb;
 }
 
 // ───────────────────────── 메뉴: '대기' 건 반영 ─────────────────────────
@@ -334,7 +358,7 @@ function applyPending() {
   var done = 0;
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
-    if (r[6] !== '대기' || !r[8]) continue;
+    if ((r[6] !== '대기' && r[6] !== '중복의심') || !r[8]) continue;
     var cat = String(r[8]).trim();
     if (cat === '제외') { log.getRange(i + 2, 7).setValue('제외(수동)'); continue; }
     var t = parseKbMessage(r[9], r[0]);
@@ -366,5 +390,5 @@ function json_(o) {
 
 // Node 테스트용 (Apps Script에서는 무시됨)
 if (typeof module !== 'undefined') {
-  module.exports = { parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
+  module.exports = { sameTx_: sameTx_, parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
 }

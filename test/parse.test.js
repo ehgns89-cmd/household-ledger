@@ -26,6 +26,11 @@ const cases = [
   { name: '실제 버거집(2026-12-08)', text: '[Web발신]\n[KB]12/08 16:57\n123456**789\n지티에스버거고덕신\n출금\n7,500\n잔액100,000', kind: 'entry', cat: '외식·배달', method: '체크카드' },
   { name: '실제 엔터핏(2026-12-09)', text: '[Web발신]\n[KB]12/09 11:03\n123456**789\n엔터핏명일점\n출금\n11,000\n잔액100,000', kind: 'entry', cat: '문화·여가', method: '체크카드' },
   { name: '실제 가스충전소(2026-12-09)', text: '[Web발신]\n[KB]12/09 12:36\n123456**789\n은실충전소\n출금\n60,868\n잔액100,000', kind: 'entry', cat: '교통·차량', method: '체크카드' },
+  { name: '배우자 체크카드 승인 문자(실제 형식, 카드번호 변경)', text: '[Web발신]\nKB국민체크1234\n승인\n52,910원\n롯데슈퍼평택고덕점\n고객명 김*낭님\n승인시각 11/23 16:48',
+    expect: { month: 11, day: 23, hour: 16, minute: 48, amount: 52910, direction: 'out', merchant: '롯데슈퍼평택고덕점' }, kind: 'entry', cat: '식비(장보기)', method: '체크카드' },
+  { name: '체크카드 승인취소는 음수', text: 'KB국민체크1234\n승인취소\n52,910원\n롯데슈퍼평택고덕점\n고객명 김*낭님\n승인시각 11/23 16:48',
+    expect: { merchant: '롯데슈퍼평택고덕점' }, kind: 'entry', signed: -52910 },
+  { name: '카드 월 결제금액 안내는 무시', text: '[Web발신] [KB국민카드]김*훈님 12/21 체크 결제금액 103,000원. 포인트리잔액30(12/08기준)', parseFail: true },
   { name: '사람에게 송금은 계좌이체', text: '[KB]03/10 12:00\n123456**789\n홍길동\n출금\n50,000\n잔액1,000', kind: 'review', method: '계좌이체' },
   { name: '광고 문자 무시', text: '[KB국민은행] 이번 달 혜택을 확인하세요', parseFail: true },
 ];
@@ -46,4 +51,16 @@ for (const c of cases) {
   } catch (e) { console.log('FAIL', c.name, '-', e.message); }
 }
 console.log(`${pass}/${cases.length} passed`);
+
+// 형식이 다른 같은 결제(카드 승인 + 통장 출금) 판별
+{
+  const { sameTx_ } = require('../apps-script/Code.gs');
+  const card = '2027|11|23|1648|out|52910|롯데슈퍼평택고덕점';
+  const acct = '2027|11|23|1649|out|52910|롯데슈퍼평택고덕';
+  assert.strictEqual(sameTx_(card, acct), true);
+  assert.strictEqual(sameTx_(card, '2027|11|23|1720|out|52910|롯데슈퍼평택고덕'), false); // 30분 뒤 = 다른 결제
+  assert.strictEqual(sameTx_(card, '2027|11|23|1648|out|12000|롯데슈퍼평택고덕'), false); // 금액 다름
+  assert.strictEqual(sameTx_('2027|12|12|1158|out|18000|(주)히든스페이스동', '2027|12|12|1159|out|18000|히든스페이스'), true);
+  console.log('sameTx_ ok');
+}
 process.exit(pass === cases.length ? 0 : 1);
