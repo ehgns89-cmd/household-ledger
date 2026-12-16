@@ -31,6 +31,8 @@ const cases = [
   { name: '체크카드 승인취소는 음수', text: 'KB국민체크1234\n승인취소\n52,910원\n롯데슈퍼평택고덕점\n고객명 김*낭님\n승인시각 11/23 16:48',
     expect: { merchant: '롯데슈퍼평택고덕점' }, kind: 'entry', signed: -52910 },
   { name: '카드 월 결제금액 안내는 무시', text: '[Web발신] [KB국민카드]김*훈님 12/21 체크 결제금액 103,000원. 포인트리잔액30(12/08기준)', parseFail: true },
+  { name: '전각 LGU+ 핸드폰(실제 2026-12-15)', text: '[Web발신]\n[KB]12/15 20:56\n123456**789\nＬＧＵ＋７７４９\n출금\n91,759\n잔액0', expect: { merchant: 'LGU+7749' }, kind: 'fixed', item: '핸드폰' },
+  { name: '전각 LGU+ 인터넷(실제 2026-12-15)', text: '[Web발신]\n[KB]12/15 21:05\n123456**789\nＬＧＵ＋인터넷\n출금\n42,900\n잔액100', expect: { merchant: 'LGU+인터넷' }, kind: 'fixed', item: '통신비(인터넷·TV)' },
   { name: '사람에게 송금은 계좌이체', text: '[KB]03/10 12:00\n123456**789\n홍길동\n출금\n50,000\n잔액1,000', kind: 'review', method: '계좌이체' },
   { name: '광고 문자 무시', text: '[KB국민은행] 이번 달 혜택을 확인하세요', parseFail: true },
 ];

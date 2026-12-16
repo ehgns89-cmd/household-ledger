@@ -31,6 +31,7 @@ var EXCLUDE_RULES = [
 var FIXED_RULES = [
   { re: /호반써밋/, item: '아파트 관리비' },
   { re: /SK텔레콤|SKT/, item: '핸드폰' },
+  { re: /(LGU\+|LG유플러스).*(인터넷|TV)/, item: '통신비(인터넷·TV)' },
   { re: /LGU\+|LG유플러스/, item: '핸드폰' },
   { re: /DB손/, item: '김도훈 보험료(DB)' },
   { re: /AIA/, item: '김도훈 보험료(AIA)' },
@@ -64,7 +65,8 @@ var EXPENSE_RULES = [
 function parseKbMessage(text, receivedAt) {
   if (!text) return null;
   var raw = String(text);
-  var s = raw.replace(/\r/g, '').replace(/\[Web발신\]/g, ' ');
+  // NFKC: 전각 ＬＧＵ＋７７４９ → LGU+7749
+  var s = raw.normalize('NFKC').replace(/\r/g, '').replace(/\[Web발신\]/g, ' ');
 
   var dt = s.match(/(\d{1,2})\/(\d{1,2})\s*(\d{1,2}):(\d{2})/);
   if (!dt) return null;
