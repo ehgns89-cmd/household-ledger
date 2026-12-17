@@ -65,4 +65,32 @@ console.log(`${pass}/${cases.length} passed`);
   assert.strictEqual(sameTx_('2027|12|12|1158|out|18000|(주)히든스페이스동', '2027|12|12|1159|out|18000|히든스페이스'), true);
   console.log('sameTx_ ok');
 }
+// 경기지역화폐 앱 알림 (실제 12/17 알림, 제목 줄 포함)
+{
+  const { parseLocalCurrency, memoTag_, parseKbMessage: kb } = require('../apps-script/Code.gs');
+  const at2 = new Date(2027, 0, 5, 10, 37);
+  const body = '전라도손칼국수\r\n평택사랑상품권추가형인센티브 1,482원\r\n평택사랑카드 총 보유 잔액 431,495원';
+  const t = parseLocalCurrency('결제 완료 20,000원\n' + body, at2);
+  assert.ok(t);
+  assert.strictEqual(t.amount, 20000);
+  assert.strictEqual(t.merchant, '전라도손칼국수');
+  assert.strictEqual(t.month, 1); assert.strictEqual(t.day, 5); assert.strictEqual(t.hour, 10);
+  assert.strictEqual(classify(t).category, '외식·배달');
+  assert.strictEqual(paymentMethod(t), '기타');
+  assert.strictEqual(memoTag_(t), '자동(지역화폐) 인센티브 1,482원');
+  t.who = '배우자'; assert.strictEqual(memoTag_(t), '자동(지역화폐·배우자) 인센티브 1,482원');
+  // 제목(금액) 없이 오면 파싱 실패로 남김
+  assert.strictEqual(parseLocalCurrency('{notification_title}\n' + body, at2), null);
+  // 취소
+  const c = parseLocalCurrency('결제 취소 20,000원\n' + body, at2);
+  assert.strictEqual(signedAmount(c), -20000);
+  // 1,000원 이하 판정용 금액
+  assert.strictEqual(parseLocalCurrency('결제 완료 800원\n편의점\n평택사랑카드 총 보유 잔액 1,000원', at2).amount, 800);
+  // KB 문자는 지역화폐 파서가 건드리지 않음
+  assert.strictEqual(parseLocalCurrency('[KB]12/17 10:37 123456**789 출금 20,000 전라도손칼국수 잔액 1,000', at2), null);
+  // 통장에서 평택사랑카드 충전 출금 → 제외 (사용 알림과 이중 집계 방지)
+  const charge = kb('[KB]01/05 09:00 123456**789 출금 100,000 평택사랑카드 잔액 1,000', at2);
+  assert.strictEqual(classify(charge).kind, 'exclude');
+  console.log('지역화폐 ok');
+}
 process.exit(pass === cases.length ? 0 : 1);

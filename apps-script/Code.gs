@@ -15,6 +15,7 @@ var CONFIG = {
   LOG_SHEET: '문자수신',
   MEMO_TAG: '자동(문자)',
   MAX_SCAN_ROWS: 700,       // 월 시트 입력 가능 행(600건) + 여유
+  LOCAL_MIN_AMOUNT: 1000,   // 지역화폐 이 금액 이하는 가계부에 안 넣음
 };
 
 // ───────────────────────── 규칙 (household-ledger 스킬과 동일하게 유지) ─────────────────────────
@@ -23,6 +24,7 @@ var EXCLUDE_RULES = [
   { test: function (t) { return t.merchant === '김도훈'; }, reason: '본인 이체' },
   { test: function (t) { return /NH농협카드|KB카드|삼성카드/.test(t.merchant + ' ' + t.methodWord); }, reason: '카드대금(개별 내역으로 집계)' },
   { test: function (t) { return t.direction === 'in' && /평택사랑카드/.test(t.merchant); }, reason: '가족 간 이동' },
+  { test: function (t) { return t.source !== '지역화폐' && t.direction === 'out' && /평택사랑|지역화폐/.test(t.merchant); }, reason: '지역화폐 충전(사용 알림으로 집계)' },
   { test: function (t) { return /김선낭/.test(t.merchant); }, reason: '가족 간 이동' },
   { test: function (t) { return t.amount === 0; }, reason: '0원' },
 ];
@@ -119,9 +121,45 @@ function parseKbMessage(text, receivedAt) {
   };
 }
 
+/**
+ * 경기지역화폐(평택사랑카드) 앱 알림. 지역화폐가 아니거나 실패 시 null.
+ *   제목: 결제 완료 20,000원   (금액은 제목에만 있음 → MacroDroid title 파라미터 필수)
+ *   본문: 전라도손칼국수 / 평택사랑상품권추가형인센티브 1,482원 / 평택사랑카드 총 보유 잔액 431,495원
+ * 알림엔 시각이 없어서 수신 시각을 거래 시각으로 씀.
+ */
+function parseLocalCurrency(text, receivedAt) {
+  if (!text) return null;
+  var raw = String(text);
+  var s = raw.normalize('NFKC').replace(/\r/g, '').replace(/\{[a-z_]+\}/g, ' '); // 안 바뀐 매직텍스트 제거
+  if (!/평택사랑|지역화폐|인센티브/.test(s)) return null;
+
+  var head = s.match(/(결제|사용)\s*(완료|취소)\s*([\d,]+)\s*원/) || s.match(/(결제|사용)?\s*(취소)\s*([\d,]+)\s*원/);
+  if (!head) return null;
+  var amount = +head[3].replace(/,/g, '');
+  var isCancel = head[2] === '취소';
+
+  var lines = s.replace(head[0], '\n').split('\n').map(function (l) { return l.trim(); }).filter(function (l) {
+    return l && !/인센티브|잔액|평택사랑|지역화폐|결제\s*(완료|취소)/.test(l);
+  });
+  var merchant = lines.length ? lines[0] : '';
+  if (!merchant) return null;
+
+  var inc = s.match(/인센티브\s*([\d,]+)\s*원/);
+  var now = receivedAt ? new Date(receivedAt) : new Date();
+  return {
+    raw: raw, source: '지역화폐',
+    year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate(),
+    hour: now.getHours(), minute: now.getMinutes(),
+    direction: 'out', amount: amount, isCancel: isCancel,
+    methodWord: '지역화폐', merchant: merchant,
+    incentive: inc ? +inc[1].replace(/,/g, '') : 0,
+  };
+}
+
 // ───────────────────────── 분류 ─────────────────────────
 
 function paymentMethod(t) {
+  if (t.source === '지역화폐') return '기타'; // 설정 E열 목록(검증)에 지역화폐가 없어서 기타 + 메모로 구분
   if (t.direction === 'in') return '계좌이체';
   if (/카카오페이|카카오|배달의민족/.test(t.merchant)) return '간편결제';
   if (/체크카드|현금IC|승인/.test(t.methodWord)) return '체크카드';
@@ -196,7 +234,7 @@ function handle_(e) {
 function ingest_(text, receivedAt, who) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var log = getLogSheet_(ss);
-  var t = parseKbMessage(text, receivedAt);
+  var t = parseLocalCurrency(text, receivedAt) || parseKbMessage(text, receivedAt);
   if (t) t.who = who || '';
 
   if (!t && /\(광고\)/.test(text)) return { ok: true, status: '광고무시' }; // 광고 문자는 기록 안 함
@@ -218,6 +256,7 @@ function ingest_(text, receivedAt, who) {
   }
 
   var c = classify(t);
+  if (t.source === '지역화폐' && t.amount <= CONFIG.LOCAL_MIN_AMOUNT) c = { kind: 'exclude', reason: CONFIG.LOCAL_MIN_AMOUNT + '원 이하 지역화폐' };
   if (c.kind === 'exclude') {
     appendLog_(log, receivedAt, t, '제외', c.reason, text, key);
   } else if (c.kind === 'fixed') {
@@ -268,6 +307,9 @@ function writeEntry_(ss, t, category) {
 
 /** 메모: 자동(문자) / 자동(문자·배우자) */
 function memoTag_(t) {
+  if (t.source === '지역화폐') {
+    return '자동(지역화폐' + (t.who ? '·' + t.who : '') + ')' + (t.incentive ? ' 인센티브 ' + t.incentive.toLocaleString('en-US') + '원' : '');
+  }
   return t.who ? '자동(문자·' + t.who + ')' : CONFIG.MEMO_TAG;
 }
 
@@ -392,5 +434,5 @@ function json_(o) {
 
 // Node 테스트용 (Apps Script에서는 무시됨)
 if (typeof module !== 'undefined') {
-  module.exports = { sameTx_: sameTx_, parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
+  module.exports = { sameTx_: sameTx_, parseLocalCurrency: parseLocalCurrency, memoTag_: memoTag_, parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
 }
