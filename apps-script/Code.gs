@@ -70,12 +70,19 @@ function parseKbMessage(text, receivedAt) {
   // NFKC: 전각 ＬＧＵ＋７７４９ → LGU+7749
   var s = raw.normalize('NFKC').replace(/\r/g, '').replace(/\[Web발신\]/g, ' ');
 
-  var dt = s.match(/(\d{1,2})\/(\d{1,2})\s*(\d{1,2}):(\d{2})/);
-  if (!dt) return null;
-  var month = +dt[1], day = +dt[2], hour = +dt[3], minute = +dt[4];
   var now = receivedAt ? new Date(receivedAt) : new Date();
-  var year = now.getFullYear();
-  if (month === 12 && now.getMonth() === 0) year -= 1; // 1월 초에 받은 12월 거래
+  var dt = s.match(/(\d{1,2})\/(\d{1,2})\s*(\d{1,2}):(\d{2})/);
+  var month, day, hour, minute, year = now.getFullYear();
+  if (dt) {
+    month = +dt[1]; day = +dt[2]; hour = +dt[3]; minute = +dt[4];
+    if (month === 12 && now.getMonth() === 0) year -= 1; // 1월 초에 받은 12월 거래
+  } else if (/(입금|출금)\s*[\d,]+\s*원/.test(s)) {
+    // KB스타뱅킹 앱 푸시: 시각이 없음 → 수신 시각 사용
+    month = now.getMonth() + 1; day = now.getDate(); hour = now.getHours(); minute = now.getMinutes();
+    dt = [''];
+  } else {
+    return null;
+  }
 
   var isCancel = /취소/.test(s);
   var direction = null;
@@ -88,6 +95,7 @@ function parseKbMessage(text, receivedAt) {
   // 숫자 섞인 잡음 제거
   var body = s
     .replace(dt[0], ' ')
+    .replace(/\d+-[\d*]+-[\d*]+/g, ' ')    // 계좌번호 746702-**-***231
     .replace(/잔액\s*[\d,]+\s*원?/g, ' ')
     .replace(/누적\s*[\d,]+\s*원?/g, ' ')
     .replace(/\d+\*+\d+/g, ' ')            // 계좌번호 123456**789

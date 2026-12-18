@@ -93,4 +93,18 @@ console.log(`${pass}/${cases.length} passed`);
   assert.strictEqual(classify(charge).kind, 'exclude');
   console.log('지역화폐 ok');
 }
+// KB스타뱅킹 앱 푸시 (배우자 폰): 시각 없음 → 수신 시각, 계좌번호 746702-**-***231
+{
+  const at3 = new Date(2027, 0, 18, 16, 29);
+  const t = parseKbMessage('출금 37,000원\n아성다이소\n746702-**-***231\n잔액 1,152,957원', at3);
+  assert.strictEqual(t.merchant, '아성다이소');
+  assert.strictEqual(t.amount, 37000);
+  assert.strictEqual(t.day, 18); assert.strictEqual(t.hour, 16);
+  assert.strictEqual(paymentMethod(t), '체크카드');
+  const g = parseKbMessage('입금 1,134,160원\n급여\n746702-**-***231\n잔액 1,190,957원', at3);
+  assert.strictEqual(g.direction, 'in'); assert.strictEqual(classify(g).category, '급여');
+  // 시각도 입출금 금액도 없는 앱 공지는 실패
+  assert.strictEqual(parseKbMessage('KB스타뱅킹\n이번 달 혜택을 확인하세요', at3), null);
+  console.log('스타뱅킹 ok');
+}
 process.exit(pass === cases.length ? 0 : 1);
