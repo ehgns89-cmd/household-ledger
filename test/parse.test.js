@@ -113,4 +113,16 @@ console.log(`${pass}/${cases.length} passed`);
   assert.strictEqual(o.merchant, '아성다이소'); assert.strictEqual(paymentMethod(o), '체크카드');
   console.log('스타뱅킹 ok');
 }
+// 고정지출 미납 체크: 1월 시트 O~R 실제 모양
+{
+  const { unpaidFixed_ } = require('../apps-script/Code.gs');
+  const rows = [['', '', '', ''], ['', '', '', ''], ['■ 고정지출 체크리스트 (미납 12건)', '', '', ''], ['고정지출', '납부금액', '납부일', '상태'],
+    ['아파트 대출금', '', '20일', ''], ['아파트 관리비', 250000, '16일', '납부'], ['김도훈 보험료(AIA)', '', '10일', ''],
+    ['', '', '', ''], ['합계', '', '', '']];
+  while (rows.length < 40) rows.push(['', '', '', '']);
+  const sh = { getRange: () => ({ getValues: () => rows }) };
+  assert.deepStrictEqual(unpaidFixed_(sh, (d) => d === 20).map((x) => x.item), ['아파트 대출금']);
+  assert.deepStrictEqual(unpaidFixed_(sh, () => true).map((x) => x.item), ['아파트 대출금', '김도훈 보험료(AIA)']); // 납부한 관리비 제외
+  console.log('미납 체크 ok');
+}
 process.exit(pass === cases.length ? 0 : 1);

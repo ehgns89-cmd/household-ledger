@@ -16,6 +16,7 @@ var CONFIG = {
   MEMO_TAG: '자동(문자)',
   MAX_SCAN_ROWS: 700,       // 월 시트 입력 가능 행(600건) + 여유
   LOCAL_MIN_AMOUNT: 1000,   // 지역화폐 이 금액 이하는 가계부에 안 넣음
+  NOTIFY_TO: '',            // 알림 받을 메일(쉼표로 여러 명). 비우면 스크립트 주인 Gmail
 };
 
 // ───────────────────────── 규칙 (household-ledger 스킬과 동일하게 유지) ─────────────────────────
@@ -256,6 +257,7 @@ function ingest_(text, receivedAt, who) {
   if (dup === 'exact') return { ok: true, status: '중복' };
   if (dup === 'similar') {
     appendLog_(log, receivedAt, t, '중복의심', '같은 결제 문자가 이미 들어옴 (다르면 I열에 대분류 입력)', text, key);
+    if (t.year === CONFIG.YEAR) notifyPending_(t, '중복 의심 (같은 결제가 두 번 들어온 것 같음)');
     return { ok: true, status: '중복의심' };
   }
 
@@ -276,6 +278,7 @@ function ingest_(text, receivedAt, who) {
     appendLog_(log, receivedAt, t, '입력', c.category, text, key);
   } else {
     appendLog_(log, receivedAt, t, '대기', c.reason, text, key);
+    notifyPending_(t, c.reason);
   }
   return { ok: true, status: c.kind, merchant: t.merchant, amount: t.amount };
 }
@@ -399,6 +402,9 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('문자 연동')
     .addItem('대기 건 반영 (I열 대분류 입력한 것만)', 'applyPending')
     .addItem('연결 테스트 토큰 보기', 'showToken')
+    .addSeparator()
+    .addItem('알림 켜기 (처음 1번)', 'setupAutomation')
+    .addItem('고정지출 미납 알림 테스트 (1월 시트)', 'testFixedCheck')
     .addToUi();
 }
 
@@ -437,11 +443,91 @@ function testWrite() {
   Logger.log(JSON.stringify(r));
 }
 
+// ───────────────────────── 메일 알림 ─────────────────────────
+
+function notifyTo_() {
+  return CONFIG.NOTIFY_TO || Session.getEffectiveUser().getEmail();
+}
+
+function sheetUrl_(sheetName) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(sheetName);
+  return ss.getUrl() + (sh ? '#gid=' + sh.getSheetId() : '');
+}
+
+/** 분류 안 된 거래('대기')가 생기면 바로 메일. 메일 실패해도 입력은 계속 */
+function notifyPending_(t, reason) {
+  try {
+    var who = t.who ? ' (' + t.who + ')' : '';
+    MailApp.sendEmail(notifyTo_(),
+      '[가계부] 분류 필요: ' + t.merchant + ' ' + t.amount.toLocaleString('en-US') + '원' + who,
+      t.month + '/' + t.day + ' ' + pad2(t.hour) + ':' + pad2(t.minute) + '  ' + t.merchant + '  ' +
+      t.amount.toLocaleString('en-US') + '원' + who + '\n사유: ' + reason + '\n\n' +
+      '문자수신 탭 I열에서 대분류를 고른 뒤, 메뉴 [문자 연동 → 대기 건 반영]을 누르세요.\n' + sheetUrl_(CONFIG.LOG_SHEET));
+  } catch (err) { console.log('알림 메일 실패: ' + err); }
+}
+
+// ───────────────────────── 고정지출 미납 체크 ─────────────────────────
+
+/** 월 시트 고정지출 체크리스트(O 항목, Q 납부일 'N일', R 상태)에서 납부일 지난 미납 항목 */
+function unpaidFixed_(sh, dayLimit) {
+  var v = sh.getRange(1, 15, 40, 4).getValues(); // O~R
+  var start = -1;
+  for (var i = 0; i < v.length; i++) if (String(v[i][0]).trim() === '고정지출') { start = i + 1; break; }
+  if (start < 0) return [];
+  var out = [];
+  for (var j = start; j < v.length; j++) {
+    var item = String(v[j][0]).trim();
+    if (!item || item === '합계' || /^※/.test(item)) break;
+    var due = parseInt(String(v[j][2]), 10);
+    if (!due || String(v[j][3]).trim() === '납부') continue;
+    if (dayLimit(due)) out.push({ item: item, due: due });
+  }
+  return out;
+}
+
+/** 매일 아침 트리거: 납부일 다음 날까지 '납부'가 안 찍힌 항목을 메일 (항목당 한 달에 한 번) */
+function dailyFixedCheck() {
+  var now = new Date();
+  if (now.getFullYear() !== CONFIG.YEAR) return;
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName((now.getMonth() + 1) + '월');
+  if (!sh) return;
+  var today = now.getDate();
+  var list = unpaidFixed_(sh, function (due) { return due === today - 1; });
+  if (list.length) sendUnpaidMail_(now.getMonth() + 1, list);
+}
+
+function sendUnpaidMail_(month, list) {
+  var lines = list.map(function (x) { return '· ' + x.item + ' (납부일 ' + x.due + '일)'; }).join('\n');
+  MailApp.sendEmail(notifyTo_(), '[가계부] ' + month + '월 고정지출 미납 확인 ' + list.length + '건',
+    '납부일이 지났는데 체크리스트에 \'납부\'가 없는 항목입니다.\n\n' + lines + '\n\n' +
+    '이미 냈다면 ' + month + '월 시트 고정지출 체크리스트에 납부금액과 상태(납부)를 적어주세요.\n' + sheetUrl_(month + '월'));
+}
+
+/** 메뉴에서 1번 실행: 권한 승인 + 매일 오전 8시 미납 체크 트리거 + 확인 메일 */
+function setupAutomation() {
+  ScriptApp.getProjectTriggers().forEach(function (tr) {
+    if (tr.getHandlerFunction() === 'dailyFixedCheck') ScriptApp.deleteTrigger(tr);
+  });
+  ScriptApp.newTrigger('dailyFixedCheck').timeBased().everyDays(1).atHour(8).create();
+  MailApp.sendEmail(notifyTo_(), '[가계부] 알림 설정 완료',
+    '이 메일이 보이면 알림이 정상입니다.\n· 분류 필요(대기) 거래: 들어오는 즉시\n· 고정지출 미납: 매일 오전 8~9시, 납부일 다음 날');
+  try { SpreadsheetApp.getActive().toast('알림 설정 완료. 메일함을 확인하세요.'); } catch (e) {}
+}
+
+/** 1월 시트로 미납 메일 미리보기 (날짜 상관없이 1월 미납 전체) */
+function testFixedCheck() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('1월');
+  var list = unpaidFixed_(sh, function () { return true; });
+  if (list.length) sendUnpaidMail_(1, list);
+  try { SpreadsheetApp.getActive().toast('1월 미납 ' + list.length + '건 테스트 메일 발송'); } catch (e) {}
+}
+
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
 // Node 테스트용 (Apps Script에서는 무시됨)
 if (typeof module !== 'undefined') {
-  module.exports = { sameTx_: sameTx_, parseLocalCurrency: parseLocalCurrency, memoTag_: memoTag_, parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
+  module.exports = { unpaidFixed_: unpaidFixed_, sameTx_: sameTx_, parseLocalCurrency: parseLocalCurrency, memoTag_: memoTag_, parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
 }
