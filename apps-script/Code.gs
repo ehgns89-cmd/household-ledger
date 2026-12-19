@@ -486,32 +486,37 @@ function unpaidFixed_(sh, dayLimit) {
   return out;
 }
 
-/** 매일 아침 트리거: 납부일 다음 날까지 '납부'가 안 찍힌 항목을 메일 (항목당 한 달에 한 번) */
-function dailyFixedCheck() {
+/** 매월 1일 아침 트리거: 지난달 체크리스트에서 '납부'가 없는 항목을 한 번에 메일 */
+function monthlyFixedCheck() {
   var now = new Date();
-  if (now.getFullYear() !== CONFIG.YEAR) return;
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName((now.getMonth() + 1) + '월');
+  var prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  if (prev.getFullYear() !== CONFIG.YEAR) return;
+  var month = prev.getMonth() + 1;
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(month + '월');
   if (!sh) return;
-  var today = now.getDate();
-  var list = unpaidFixed_(sh, function (due) { return due === today - 1; });
-  if (list.length) sendUnpaidMail_(now.getMonth() + 1, list);
+  var list = unpaidFixed_(sh, function () { return true; });
+  if (list.length) sendUnpaidMail_(month, list);
 }
+
+/** 예전 매일 트리거가 남아 있어도 오류 안 나게 (알림 켜기를 다시 누르면 삭제됨) */
+function dailyFixedCheck() {}
 
 function sendUnpaidMail_(month, list) {
   var lines = list.map(function (x) { return '· ' + x.item + ' (납부일 ' + x.due + '일)'; }).join('\n');
   MailApp.sendEmail(notifyTo_(), '[가계부] ' + month + '월 고정지출 미납 확인 ' + list.length + '건',
-    '납부일이 지났는데 체크리스트에 \'납부\'가 없는 항목입니다.\n\n' + lines + '\n\n' +
+    month + '월 고정지출 체크리스트에 \'납부\'가 없는 항목입니다.\n\n' + lines + '\n\n' +
     '이미 냈다면 ' + month + '월 시트 고정지출 체크리스트에 납부금액과 상태(납부)를 적어주세요.\n' + sheetUrl_(month + '월'));
 }
 
-/** 메뉴에서 1번 실행: 권한 승인 + 매일 오전 8시 미납 체크 트리거 + 확인 메일 */
+/** 메뉴에서 1번 실행: 권한 승인 + 매월 1일 오전 8시 지난달 미납 체크 트리거 + 확인 메일 */
 function setupAutomation() {
   ScriptApp.getProjectTriggers().forEach(function (tr) {
-    if (tr.getHandlerFunction() === 'dailyFixedCheck') ScriptApp.deleteTrigger(tr);
+    var h = tr.getHandlerFunction();
+    if (h === 'dailyFixedCheck' || h === 'monthlyFixedCheck') ScriptApp.deleteTrigger(tr);
   });
-  ScriptApp.newTrigger('dailyFixedCheck').timeBased().everyDays(1).atHour(8).create();
+  ScriptApp.newTrigger('monthlyFixedCheck').timeBased().onMonthDay(1).atHour(8).create();
   MailApp.sendEmail(notifyTo_(), '[가계부] 알림 설정 완료',
-    '이 메일이 보이면 알림이 정상입니다.\n· 분류 필요(대기) 거래: 들어오는 즉시\n· 고정지출 미납: 매일 오전 8~9시, 납부일 다음 날');
+    '이 메일이 보이면 알림이 정상입니다.\n· 분류 필요(대기) 거래: 들어오는 즉시\n· 고정지출 미납: 매월 1일 오전 8~9시, 지난달 미납 항목을 한 번에');
   try { SpreadsheetApp.getActive().toast('알림 설정 완료. 메일함을 확인하세요.'); } catch (e) {}
 }
 
