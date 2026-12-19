@@ -115,6 +115,7 @@ function parseKbMessage(text, receivedAt) {
     .replace(/\S*(입금|출금)/g, ' ')
     .replace(/체크카드|승인|일시불|결제|취소|사용/g, ' ')
     .replace(/[가-힣]\*[가-힣]+님?/g, ' ')  // 김*훈 같은 마스킹 이름
+    .replace(/(^|\s)[\d,]+원?(?=\s|$)/g, ' ') // 스타뱅킹 푸시: 제목·본문에 금액이 두 번 → 남은 숫자 덩어리 제거
     .replace(/\s+/g, ' ')
     .trim();
 

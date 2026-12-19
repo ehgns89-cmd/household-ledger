@@ -105,6 +105,12 @@ console.log(`${pass}/${cases.length} passed`);
   assert.strictEqual(g.direction, 'in'); assert.strictEqual(classify(g).category, '급여');
   // 시각도 입출금 금액도 없는 앱 공지는 실패
   assert.strictEqual(parseKbMessage('KB스타뱅킹\n이번 달 혜택을 확인하세요', at3), null);
+  // 실제 스타뱅킹 푸시 (12/19 확인): 제목 + 한 줄 본문, 시각 있음
+  const r = parseKbMessage('입금 1,000원\n김*낭님 12/19 09:56 746702-**-***231 김도훈 스마트폰입금 1,000 잔액1,153,957', at3);
+  assert.strictEqual(r.merchant, '김도훈'); assert.strictEqual(r.amount, 1000); assert.strictEqual(r.hour, 9);
+  assert.strictEqual(classify(r).kind, 'exclude');
+  const o = parseKbMessage('출금 37,000원\n김*낭님 01/18 16:29 746702-**-***231 아성다이소 체크카드출금 37,000 잔액1,152,957', at3);
+  assert.strictEqual(o.merchant, '아성다이소'); assert.strictEqual(paymentMethod(o), '체크카드');
   console.log('스타뱅킹 ok');
 }
 process.exit(pass === cases.length ? 0 : 1);
