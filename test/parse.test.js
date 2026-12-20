@@ -131,4 +131,15 @@ console.log(`${pass}/${cases.length} passed`);
   assert.deepStrictEqual(unpaidFixed_(sh, () => true).map((x) => x.item), ['아파트 대출금', '김도훈 보험료(AIA)']); // 납부한 관리비 제외
   console.log('미납 체크 ok');
 }
+// 경조사 탭 자동 기록 대상 판정 + 빈 행 찾기
+{
+  const { isEventTx_, eventEmptyRow_ } = require('../apps-script/Code.gs');
+  assert.strictEqual(isEventTx_({ direction: 'out', merchant: '정미희' }, '경조사·선물'), true);
+  assert.strictEqual(isEventTx_({ direction: 'out', merchant: '컬쳐랜드 기프트카드' }, '경조사·선물'), false);
+  assert.strictEqual(isEventTx_({ direction: 'in', merchant: '정미희' }, '경조사·선물'), false);
+  assert.strictEqual(isEventTx_({ direction: 'out', merchant: '이마트' }, '생활용품'), false);
+  assert.strictEqual(eventEmptyRow_([[new Date(), '정미희'], ['', '']], 7), 8);
+  assert.strictEqual(eventEmptyRow_([[1, 'a']], 7), -1);
+  console.log('경조사 자동 기록 ok');
+}
 process.exit(pass === cases.length ? 0 : 1);

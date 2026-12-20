@@ -16,6 +16,8 @@ var CONFIG = {
   MEMO_TAG: '자동(문자)',
   MAX_SCAN_ROWS: 700,       // 월 시트 입력 가능 행(600건) + 여유
   LOCAL_MIN_AMOUNT: 1000,   // 지역화폐 이 금액 이하는 가계부에 안 넣음
+  EVENT_SHEET: '경조사',    // 경조사·선물로 보낸 돈을 이 탭 M~Q(2027 보낸 기록)에 자동 기록
+  EVENT_START_ROW: 7,
   NOTIFY_TO: '',            // 알림 받을 메일(쉼표로 여러 명). 비우면 스크립트 주인 Gmail
 };
 
@@ -277,6 +279,7 @@ function ingest_(text, receivedAt, who) {
     appendLog_(log, receivedAt, t, '고정지출', c.item, text, key);
   } else if (c.kind === 'entry') {
     writeEntry_(ss, t, c.category);
+    addEvent_(ss, t, c.category);
     appendLog_(log, receivedAt, t, '입력', c.category, text, key);
   } else {
     appendLog_(log, receivedAt, t, '대기', c.reason, text, key);
@@ -317,6 +320,34 @@ function writeEntry_(ss, t, category) {
   var date = t.month * 100 + t.day; // 숫자 310 → 시트 서식이 '3월 10일'로 표시 (A열 검증: 숫자 301~331)
   sh.getRange(row, 1, 1, 2).setValues([[date, category]]);
   sh.getRange(row, 4, 1, 4).setValues([[t.merchant, paymentMethod(t), signedAmount(t), memoTag_(t)]]);
+}
+
+// ───────────────────────── 경조사 탭 자동 기록 ─────────────────────────
+
+/** 경조사 탭 '2027 보낸 기록'(M~Q) 대상인지: 경조사·선물로 나간 돈, 기프트카드·교환권은 제외 */
+function isEventTx_(t, category) {
+  return category === '경조사·선물' && t.direction === 'out' && !/기프트카드|교환권/.test(t.merchant);
+}
+
+/** M열(날짜)·N열(이름)이 모두 빈 첫 행 번호. values는 M7부터 읽은 2차원 배열 */
+function eventEmptyRow_(values, startRow) {
+  for (var i = 0; i < values.length; i++) {
+    if (values[i][0] === '' && values[i][1] === '') return startRow + i;
+  }
+  return -1;
+}
+
+function addEvent_(ss, t, category) {
+  if (!isEventTx_(t, category)) return;
+  try {
+    var sh = ss.getSheetByName(CONFIG.EVENT_SHEET);
+    if (!sh) return;
+    var start = CONFIG.EVENT_START_ROW;
+    var n = Math.max(sh.getMaxRows() - start + 1, 1);
+    var row = eventEmptyRow_(sh.getRange(start, 13, n, 2).getValues(), start);
+    if (row < 0) { sh.insertRowsAfter(sh.getMaxRows(), 50); row = start + n; }
+    sh.getRange(row, 13, 1, 5).setValues([[new Date(t.year, t.month - 1, t.day), t.merchant, '', t.amount, memoTag_(t) + ' · 종류 선택']]);
+  } catch (e) {}
 }
 
 /** 메모: 자동(문자) / 자동(문자·배우자) */
@@ -422,10 +453,11 @@ function applyPending() {
     if ((r[6] !== '대기' && r[6] !== '중복의심') || !r[8]) continue;
     var cat = String(r[8]).trim();
     if (cat === '제외') { log.getRange(i + 2, 7).setValue('제외(수동)'); continue; }
-    var t = parseKbMessage(r[9], r[0]);
+    var t = parseLocalCurrency(r[9], r[0]) || parseKbMessage(r[9], r[0]);
     if (!t) continue;
     t.who = r[11] || '';
     writeEntry_(ss, t, cat);
+    addEvent_(ss, t, cat);
     log.getRange(i + 2, 7).setValue('입력(수동)');
     done++;
   }
@@ -536,5 +568,5 @@ function json_(o) {
 
 // Node 테스트용 (Apps Script에서는 무시됨)
 if (typeof module !== 'undefined') {
-  module.exports = { unpaidFixed_: unpaidFixed_, sameTx_: sameTx_, parseLocalCurrency: parseLocalCurrency, memoTag_: memoTag_, parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
+  module.exports = { isEventTx_: isEventTx_, eventEmptyRow_: eventEmptyRow_, unpaidFixed_: unpaidFixed_, sameTx_: sameTx_, parseLocalCurrency: parseLocalCurrency, memoTag_: memoTag_, parseKbMessage: parseKbMessage, classify: classify, paymentMethod: paymentMethod, signedAmount: signedAmount };
 }
