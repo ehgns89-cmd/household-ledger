@@ -91,6 +91,9 @@ console.log(`${pass}/${cases.length} passed`);
   // 통장에서 평택사랑카드 충전 출금 → 제외 (사용 알림과 이중 집계 방지)
   const charge = kb('[KB]01/05 09:00 123456**789 출금 100,000 평택사랑카드 잔액 1,000', at2);
   assert.strictEqual(classify(charge).kind, 'exclude');
+  // 파주옥(곰탕) → 외식, 결제 실패 알림은 파싱 안 됨(→ 무시)
+  assert.strictEqual(classify(parseLocalCurrency('결제 완료 22,000원\n파주옥 송탄직영점\n평택사랑상품권추가형인센티브 1,630원', at2)).category, '외식·배달');
+  assert.strictEqual(parseLocalCurrency('결제 실패 22,000원\n경기지역화폐 결제를 지원하지 않는 매장이에요', at2), null);
   console.log('지역화폐 ok');
 }
 // KB스타뱅킹 앱 푸시 (배우자 폰): 시각 없음 → 수신 시각, 계좌번호 746702-**-***231
