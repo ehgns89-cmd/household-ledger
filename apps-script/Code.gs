@@ -45,17 +45,18 @@ var FIXED_RULES = [
 var INCOME_RULES = [
   { re: /급여/, cat: '급여' },
   { re: /복지카드대금/, cat: '수당' },
+  { re: /출장여|방호활동/, cat: '수당' },             // 출장여비·보수방호활동비 (2026-12 확인)
   { re: /DB손보|DB손|이자|저축예금|KB체크할인|네이버페이 ?포인트/, cat: '기타수입' },
 ];
 
 var EXPENSE_RULES = [
-  { re: /롯데슈퍼|트레이더스|지에스더프레시|GS더프레시|김프로축산|현대농산|100원딜/, cat: '식비(장보기)' },
-  { re: /양꼬치|노브랜드버거|우이락|미스진햄버거|미스리햄버거|버거킹|해장국|김네집|역북집|안주일체|홀딱반한닭|칼국수|곰탕|파주옥|불닭발|엽기|떡볶이|버거|배달의민족|식당|119안전센터|반송119/, cat: '외식·배달' },
-  { re: /메가MGC|메가엠지씨|투썸|빙과|CU|씨유|KOCES|땅콩빵/, cat: '카페·간식' },
+  { re: /롯데슈퍼|트레이더스|지에스더프레시|GS더프레시|김프로축산|현대농산|100원딜|과일|농협경제지주|하나로마트/, cat: '식비(장보기)' },
+  { re: /양꼬치|노브랜드버거|우이락|미스진햄버거|미스리햄버거|버거킹|해장국|김네집|역북집|안주일체|홀딱반한닭|칼국수|곰탕|파주옥|불닭발|엽기|떡볶이|버거|배달의민족|식당|119안전센터|반송119|써브웨이|우아한형제들|김밥/, cat: '외식·배달' },
+  { re: /메가MGC|메가엠지씨|투썸|빙과|CU|씨유|KOCES|땅콩빵|이디야|빽다방|스타벅스|커피|(?<!키즈)카페|파리바게뜨|떡|요거빙|지에스25|GS25/, cat: '카페·간식' },
   { re: /올리브영|크린토피아/, cat: '의류·미용' },
-  { re: /다이소|토이빌리지/, cat: '육아·생활용품' },
-  { re: /평송|LPG|충전소|주유소|택시|도로공사|서해안고속도로|경기고속도로|모비스몰|GSPay|GS페이/, cat: '교통·차량' },
-  { re: /클래스어뮤즈먼트|스타필드|월드킹|엔터핏|T ?우주|피시랜드/, cat: '문화·여가' },
+  { re: /다이소|토이빌리지|토이킹덤/, cat: '육아·생활용품' },
+  { re: /평송|LPG|충전소|주유소|택시|도로공사|서해안고속도로|경기고속도로|모비스몰|GSPay|GS페이|주차/, cat: '교통·차량' },
+  { re: /클래스어뮤즈먼트|스타필드|월드킹|엔터핏|T ?우주|피시랜드|티켓|키즈카페/, cat: '문화·여가' },
   { re: /약국|의원|소아청소년과/, cat: '의료·건강' },
   { re: /기프트카드|교환권/, cat: '경조사·선물' },
   { re: /e-제너두|입출통지|승인안내|UMS수수료|올댓쇼핑/, cat: '기타지출' },
@@ -92,6 +93,9 @@ function parseKbMessage(text, receivedAt) {
   var methodWord = '';
   var mw = s.match(/(\S*?)(입금|출금)/);
   if (mw) { direction = mw[2] === '입금' ? 'in' : 'out'; methodWord = mw[0]; }
+  // 스타뱅킹 푸시 본문의 거래 방식(체크카드출금·기일출금·전자금융입금…)이 더 정확
+  var pm = s.match(/(\S+?)(입금|출금)\s+[\d,]+\s+잔액/);
+  if (pm) { direction = pm[2] === '입금' ? 'in' : 'out'; methodWord = pm[1] + pm[2]; }
   else if (/승인|결제|사용/.test(s)) { direction = 'out'; methodWord = '체크카드승인'; }
   if (!direction) return null;
 
@@ -121,6 +125,7 @@ function parseKbMessage(text, receivedAt) {
     .replace(/(^|\s)[\d,]+원?(?=\s|$)/g, ' ') // 스타뱅킹 푸시: 제목·본문에 금액이 두 번 → 남은 숫자 덩어리 제거
     .replace(/\s+/g, ' ')
     .trim();
+  if (!merchant && pm) merchant = methodWord; // 대출 기일출금처럼 사용처가 계좌번호뿐인 경우
 
   return {
     raw: raw,
@@ -156,7 +161,7 @@ function parseLocalCurrency(text, receivedAt) {
   var merchant = lines.length ? lines[0] : '';
   if (!merchant) return null;
 
-  var inc = s.match(/인센티브\s*([\d,]+)\s*원/);
+  var inc = s.match(/인센티브\s*([\d,]+)\s*원/) || s.match(/페이백[^\d\n]*([\d,]+)\s*원/); // 평택시 페이백 이벤트도 혜택으로
   var now = receivedAt ? new Date(receivedAt) : new Date();
   return {
     raw: raw, source: '지역화폐',
@@ -175,6 +180,7 @@ function paymentMethod(t) {
   if (t.direction === 'in') return '계좌이체';
   if (/카카오페이|카카오|배달의민족/.test(t.merchant)) return '간편결제';
   if (/119안전센터|반송119/.test(t.merchant)) return '계좌이체'; // 회사식당 식비: 2027년부터 계좌 입금
+  if (/CMS|FBS|기일출금|자동이체/.test(t.merchant + ' ' + t.methodWord)) return '계좌이체'; // 보험 CMS·카드대금 FBS·대출 기일출금
   if (/체크카드|현금IC|승인/.test(t.methodWord)) return '체크카드';
   // 실제 KB 체크카드 결제 문자는 '출금'만 찍힘 (2026-12-08 확인). 사람 이름이 아니면 카드 결제로 본다.
   if (t.methodWord === '출금' && (matchesExpense_(t.merchant) || !/^[가-힣]{2,3}$/.test(t.merchant))) return '체크카드';
@@ -202,6 +208,7 @@ function classify(t) {
   for (var r = 0; r < rules.length; r++) {
     if (rules[r].re.test(t.merchant)) return { kind: 'entry', category: rules[r].cat };
   }
+  if (/기일출금/.test(t.merchant)) return { kind: 'review', reason: '대출 원리금 (어느 고정지출인지 확인)' };
   if (/^[가-힣]{2,4}$/.test(t.merchant)) return { kind: 'review', reason: '개인 송금/입금 추정 (보통 제외)' };
   if (/쿠팡|네이버페이/.test(t.merchant)) return { kind: 'review', reason: '상품명 보고 판단' };
   return { kind: 'review', reason: '규칙에 없는 사용처' };
@@ -252,6 +259,7 @@ function ingest_(text, receivedAt, who) {
 
   if (!t && /\(광고\)/.test(text)) return { ok: true, status: '광고무시' }; // 광고 문자는 기록 안 함
   if (!t && /결제\s*실패/.test(text)) return { ok: true, status: '결제실패무시' }; // 지역화폐 미지원 매장 등
+  if (!t && /안내|명세서|결제금액|시황/.test(text)) return { ok: true, status: '안내무시' }; // 대출·환율 안내, 카드 명세서 등
   if (!t) {
     appendLog_(log, receivedAt, { who: who || '' }, '파싱실패', '', text);
     return { ok: true, status: '파싱실패' };

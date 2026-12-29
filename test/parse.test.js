@@ -142,4 +142,32 @@ console.log(`${pass}/${cases.length} passed`);
   assert.strictEqual(eventEmptyRow_([[1, 'a']], 7), -1);
   console.log('경조사 자동 기록 ok');
 }
+// 12/20~12/29 실제 알림으로 추가한 규칙
+{
+  const m = require('../apps-script/Code.gs');
+  const at = new Date(2027, 0, 5, 10, 0);
+  const kb = (mer, dir = '출금', amt = '10,000') => m.parseKbMessage('[Web발신]\n[KB]01/05 11:12\n613802**867\n' + mer + '\n' + dir + '\n' + amt + '\n잔액466,219', at);
+  const cat = (t) => m.classify(t).category;
+  assert.strictEqual(cat(kb('써브웨이평택고덕에')), '외식·배달');
+  assert.strictEqual(cat(kb('지에스25고덕레이크')), '카페·간식');
+  assert.strictEqual(cat(kb('11월2차출장여', '입금')), '수당');
+  assert.strictEqual(cat(kb('보수방호활동', '입금')), '수당');
+  assert.strictEqual(cat(kb('NICE(주차장)')), '교통·차량');
+  assert.strictEqual(cat(kb('토이킹덤스타필드')), '육아·생활용품');
+  const loc = (mer) => m.parseLocalCurrency('결제 완료 5,000원\n' + mer + '\r\n평택사랑상품권추가형인센티브 100원\r\n평택사랑카드 총 보유 잔액 1,000원', at);
+  assert.strictEqual(cat(loc('그라운드 카페')), '카페·간식');
+  assert.strictEqual(cat(loc('키즈카페 뛰뛰')), '문화·여가');
+  assert.strictEqual(cat(loc('과일픽 평택고덕점')), '식비(장보기)');
+  assert.strictEqual(cat(loc('또또꼬마김밥 평택고덕점')), '외식·배달');
+  const pb = m.parseLocalCurrency('결제 완료 69,000원\n역북집 고덕점\r\n평택시_페이백 이벤트(사회 10,000원\r\n평택사랑카드 총 보유 잔액 300,605원', at);
+  assert.strictEqual(pb.incentive, 10000);
+  const sb = m.parseKbMessage('출금 23,000원\n김*낭님 01/05 13:01 746702-**-***231 우아한형제들 체크카드출금 23,000 잔액182,667', at);
+  assert.strictEqual(cat(sb), '외식·배달'); assert.strictEqual(m.paymentMethod(sb), '체크카드');
+  const loan = m.parseKbMessage('출금 948,290원\n김*낭님 01/05 10:36 746702-**-***231 610909011626 기일출금 948,290 잔액205,667', at);
+  assert.strictEqual(loan.merchant, '기일출금'); assert.strictEqual(m.paymentMethod(loan), '계좌이체');
+  const cms = m.parseKbMessage('출금 80,000원\n김*낭님 01/05 19:42 746702-**-***231 KB손19512 공동CMS출  80,000 잔액80,667', at);
+  assert.strictEqual(m.paymentMethod(cms), '계좌이체');
+  assert.strictEqual(m.parseKbMessage('대출 안내\n김*낭  님 610909-**-***699 계좌 12 월 21 일 기준  납부예정원리금  안내입니다', at), null);
+  console.log('12월 말 규칙 ok');
+}
 process.exit(pass === cases.length ? 0 : 1);
