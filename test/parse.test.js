@@ -168,6 +168,10 @@ console.log(`${pass}/${cases.length} passed`);
   const cms = m.parseKbMessage('출금 80,000원\n김*낭님 01/05 19:42 746702-**-***231 KB손19512 공동CMS출  80,000 잔액80,667', at);
   assert.strictEqual(m.paymentMethod(cms), '계좌이체');
   assert.strictEqual(m.parseKbMessage('대출 안내\n김*낭  님 610909-**-***699 계좌 12 월 21 일 기준  납부예정원리금  안내입니다', at), null);
+  assert.strictEqual(cat(loc('배스킨라빈스 평택고덕에듀타운점')), '카페·간식');
+  assert.strictEqual(cat(loc('플레이월드 평택점')), '문화·여가');
+  assert.strictEqual(cat(loc('돈필살 고덕점')), '외식·배달');
+  assert.strictEqual(m.parseKbMessage('[Web발신] KB국민체크7030 승인\n김*훈\n74,970원 12/28\nSK텔레콤-자동납부', at), null);
   console.log('12월 말 규칙 ok');
 }
 process.exit(pass === cases.length ? 0 : 1);
