@@ -172,6 +172,12 @@ console.log(`${pass}/${cases.length} passed`);
   assert.strictEqual(cat(loc('플레이월드 평택점')), '문화·여가');
   assert.strictEqual(cat(loc('돈필살 고덕점')), '외식·배달');
   assert.strictEqual(m.parseKbMessage('[Web발신] KB국민체크7030 승인\n김*훈\n74,970원 12/28\nSK텔레콤-자동납부', at), null);
+  assert.strictEqual(cat(kb('평택송탄(김도훈)')), '교통·차량');   // 자동차세
+  assert.strictEqual(cat(kb('경기평택시(김정')), '교통·차량');
+  assert.strictEqual(cat(loc('사과당 평택고덕점')), '카페·간식');
+  assert.strictEqual(cat(loc('플레이레고&비즈')), '문화·여가');
+  assert.deepStrictEqual(m.classify(loan), { kind: 'fixed', item: '아파트 대출금' });
+  assert.strictEqual(m.classify(cms).kind, 'review');
   console.log('12월 말 규칙 ok');
 }
 process.exit(pass === cases.length ? 0 : 1);
